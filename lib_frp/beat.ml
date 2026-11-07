@@ -50,6 +50,8 @@ let run ~sleep ~time ?(max_bpm=20_000.) () =
     let sleep_time =
       CCFloat.max 0. (perfect_sleep_time +. diff_time)
     in
+    (* CCFormat.eprintf "DEBUG: Beat.run: diff_time = %f -- sleep_time = %f\n%!" *)
+    (*   diff_time sleep_time; *)
     sleep sleep_time >>= fun () -> 
     loop @@ succ tick
   in
@@ -62,4 +64,7 @@ let divide_speed ?(slide=0) ~by tick_e =
   |> E.fmap (fun i ->
     if i mod by = slide then Some (i / by) else None
   )
-  
+
+
+
+
