@@ -63,3 +63,52 @@ let create_instant ~sleep =
       .. some programs might depend on this being more "instant" *)
   Lwt.async (fun () -> sleep 0.01 >|= fun () -> u ());
   e
+
+(*> @note: this is based on Lwt_react.E.fold_s
+  * @semantics: events that come in while another is processed are ignored
+    * @why;
+      * avoids infinite buildup of events in queue when fold-function is slow
+      * some input-events carry all the data needed to handle them correctly
+        * i.e. not needing handling of all the intermediary events
+      * if user builds this semantics on the FRP side, it becomes much more complex
+        * .. as Lwt_react just queues up events into the future - so 'instant' React semantics is lost
+          * so implementation needs a recursive relationship (e.g. via 'fix') between output of fold_s
+            * .. and the event going into fold_s
+              * as "when fold_s is done processing input-event" matters for pre-filtering input-events
+*)
+let fold_s_lossy f acc e =
+  let open Lwt.Syntax in
+  let acc = ref acc in
+  let out_e, out_eupd = E.create () in
+  let in_mvar = Lwt_mvar.create_empty () in
+  let mutex = Lwt_mutex.create () in
+  let iter = e |> E.fmap
+      (fun x ->
+          Lwt.on_success (
+            (*> @note: overwriting queued event for later processing instantly
+                .. but in sequence defined by input-event*)
+            let _ = Lwt_mvar.take_available in_mvar in
+            let* () = Lwt_mvar.put in_mvar x in
+            (*> @note: this is implicitly a queue of waiters where 'f' runs in sequence in the future*)
+            Lwt_mutex.with_lock mutex (fun () ->
+              match Lwt_mvar.take_available in_mvar with
+              (*> @note: we ignore queued calls to 'f' if there is no unhandled queued 'x'*)
+              | None -> Lwt.return None
+              | Some x_queued ->
+                let+ x = f !acc x_queued in
+                Some x
+            )
+          ) (function 
+            | None -> ()
+            (*> @note: we only update output-event when acc is actually updated*)
+            | Some x -> acc := x; out_eupd x
+          );
+          None
+      )
+  in
+  E.select [iter; out_e]
+
+
+
+
+
